@@ -1,0 +1,78 @@
+name: Build DNSTT Android AAR
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-dnstt.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout workflow repository
+        uses: actions/checkout@v4
+
+      - name: Checkout DNSTT client source and mobile bindings
+        uses: actions/checkout@v4
+        with:
+          repository: dnstt-xyz/dnstt_xyz_app
+          ref: main
+          path: dnstt-source
+          submodules: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.0"
+          cache: false
+
+      - name: Install Android NDK
+        shell: bash
+        run: |
+          wget -q https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
+          unzip -q android-ndk-r27d-linux.zip
+          echo "ANDROID_NDK_HOME=$GITHUB_WORKSPACE/android-ndk-r27d" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$GITHUB_WORKSPACE/android-ndk-r27d" >> "$GITHUB_ENV"
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install and initialize gomobile
+        shell: bash
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260112195712-5b9ecdfb8721
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260112195712-5b9ecdfb8721
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/go/bin:$PATH"
+          gomobile init
+
+      - name: Build DNSTT AAR for ARM64
+        working-directory: dnstt-source/go_src
+        shell: bash
+        run: |
+          go mod download
+          export PATH="$HOME/go/bin:$PATH"
+          GOFLAGS="-trimpath" gomobile bind             -v             -ldflags="-s -w"             -androidapi 21             -target=android/arm64             -o "$GITHUB_WORKSPACE/dnstt.aar"             ./mobile
+
+          test -s "$GITHUB_WORKSPACE/dnstt.aar"
+          unzip -l "$GITHUB_WORKSPACE/dnstt.aar" | grep -q "classes.jar"
+          unzip -l "$GITHUB_WORKSPACE/dnstt.aar" | grep -q "jni/arm64-v8a/libgojni.so"
+
+      - name: Upload DNSTT AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnstt-android-aar-arm64
+          path: dnstt.aar
+          if-no-files-found: error
+          retention-days: 7
