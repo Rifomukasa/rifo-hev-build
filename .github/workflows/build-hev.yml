@@ -1,1 +1,53 @@
 
+name: Build Hev Android AAR
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build instructions
+        uses: actions/checkout@v4
+
+      - name: Checkout Hev source
+        uses: actions/checkout@v4
+        with:
+          repository: heiher/hev-socks5-tunnel
+          ref: 2.21.0
+          path: hev-source
+          submodules: true
+
+      - name: Download Android NDK
+        run: |
+          wget -q https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
+          unzip -q android-ndk-r27d-linux.zip
+
+      - name: Compile Hev for ARM64
+        working-directory: hev-source
+        run: |
+          ../android-ndk-r27d/ndk-build APP_ABI=arm64-v8a APP_PLATFORM=android-29 -j2
+
+      - name: Package AAR
+        working-directory: hev-source
+        run: |
+          mkdir -p aar/jni/arm64-v8a classes
+          cp libs/arm64-v8a/libhev-socks5-tunnel.so aar/jni/arm64-v8a/
+          javac -source 8 -target 8 -d classes android/hev/htproxy/TProxyService.java
+          cd classes
+          jar cf ../aar/classes.jar .
+          cd ../aar
+          echo '-keep class hev.htproxy.** { *; }' > proguard.txt
+          zip -qr ../hev-socks5-tunnel.aar .
+
+      - name: Upload finished library
+        uses: actions/upload-artifact@v4
+        with:
+          name: hev-socks5-tunnel-aar-arm64
+          path: hev-source/hev-socks5-tunnel.aar
